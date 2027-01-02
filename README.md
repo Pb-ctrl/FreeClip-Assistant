@@ -2,18 +2,18 @@
 
 戴上 HUAWEI FreeClip，手机息屏后喊“小爱同学”，听到提示音再说指令。默认由手机听唤醒词，唤醒后切换到耳机麦克风，待机时给第二台设备留出耳机通话通道。
 
-**[下载双 APK 安装包 · v0.10.2](https://github.com/Pb-ctrl/FreeClip-Assistant/releases/download/v0.10.2/FreeClip-Assistant-v0.10.2-Android-arm64.zip)**　[发布说明与 SHA-256](https://github.com/Pb-ctrl/FreeClip-Assistant/releases/tag/v0.10.2)
+[下载 FreeClip 0.11.5](https://github.com/Pb-ctrl/DefaultAppPlus/releases/download/v0.5.22/FreeClip-0.11.5.apk) · [下载默认应用增强 0.5.22](https://github.com/Pb-ctrl/DefaultAppPlus/releases/download/v0.5.22/DefaultAppPlus-0.5.22.apk) · [四件套与校验值](https://github.com/Pb-ctrl/DefaultAppPlus/releases/tag/v0.5.22)
 
 > 适用于 **ARM64 小米 / REDMI 手机、Android 13 及以上、HyperOS、可用的超级小爱和 LSPosed**。在 REDMI K80 与 HUAWEI FreeClip 上测试。其他系统版本、耳机固件和小爱版本可能有差异。非小米或华为官方产品。
 
 ## 下载与安装
 
-下载上面的 ZIP，使用手机文件管理器解压。包内是已签名的安装文件，无需电脑、ADB 或编译。GitHub 自动提供的 Source code 不包含 APK。
+上方提供已签名的安装文件，无需电脑、ADB 或编译。GitHub 自动提供的 Source code 不包含 APK。
 
 | 文件 | 用途 |
 | --- | --- |
-| `FreeClip-0.10.2.apk` | 耳机佩戴检测、本地唤醒、语音输入、手势、文字回答补播和日志 |
-| `DefaultAppPlus-0.5.12.apk` | 配套的默认应用增强，负责小爱音乐控制、临时暂停和播放状态回传 |
+| `FreeClip-0.11.5.apk` | 耳机佩戴检测、本地唤醒、语音输入、手势、文字回答补播和日志 |
+| `DefaultAppPlus-0.5.22.apk` | 配套的默认应用增强，负责小爱音乐控制、临时暂停和播放状态回传 |
 | `README.md`、`SHA256SUMS.txt` | 离线安装指南和逐文件校验值 |
 
 1. **安装前**，确认手机自带的小爱能正常回答，已安装可用的 LSPosed。连接耳机，保留蓝牙名称 `HUAWEI FreeClip`，避免同时配对多副同名耳机。记下原有双击设置，助手会写入耳机手势，另一台设备也可能受到影响。
@@ -61,3 +61,61 @@
 关键词检测使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 和 [ONNX Runtime](https://github.com/microsoft/onnxruntime)。配套模块项目见 [DefaultAppPlus](https://github.com/Pb-ctrl/DefaultAppPlus)。
 
 [提交问题](https://github.com/Pb-ctrl/FreeClip-Assistant/issues)时，请注明手机型号、系统和小爱版本、耳机型号、唤醒模式以及出问题的操作。请勿提交设备地址、账号、录音或完整系统日志。
+
+## 从源码构建
+
+使用 Windows、PowerShell 7、JDK 17、Android SDK Platform 35 和 Build Tools 37.0.0。请在干净的仓库根目录运行。准备 [Xposed API 82](https://api.xposed.info/repo/de/robv/android/xposed/api/82/api-82.jar) 和自己的单密钥签名库，示例中密钥与库使用同一密码。签名不同无法覆盖安装。
+
+### 准备离线唤醒模型
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+$m = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
+Invoke-WebRequest "$base/v1.12.23/sherpa-onnx-1.12.23.aar" -OutFile wake.aar
+Invoke-WebRequest "$base/kws-models/$m.tar.bz2" -OutFile model.tar.bz2
+Invoke-WebRequest 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.22/kotlin-stdlib-1.9.22.jar' -OutFile kotlin.jar
+if ((Get-FileHash wake.aar).Hash -ne '67AA920E08C6FB6D784009AE8C58F8A151C59041BDF77FD90BBBE56EB9522975') { throw 'AAR' }
+if ((Get-FileHash model.tar.bz2).Hash -ne '68447F4FBC67E70EEE3A93961F36E81E98F47AEF73CE7E7CA00885C6CD3616A6') { throw 'Model' }
+if ((Get-FileHash kotlin.jar).Hash -ne '6ABE146C27864138B874CCCCFE5F534E3EB923C99A1B7B5D45494EE5694F3E0A') { throw 'Kotlin' }
+tar -xf wake.aar classes.jar jni/arm64-v8a
+tar -xf model.tar.bz2
+New-Item -ItemType Directory dex/lib/arm64-v8a -Force | Out-Null
+Copy-Item jni/arm64-v8a/libonnxruntime.so,jni/arm64-v8a/libsherpa-onnx-jni.so dex/lib/arm64-v8a
+$part = 'epoch-13-avg-2-chunk-16-left-64'
+Copy-Item "$m/encoder-$part.int8.onnx" src/assets/encoder.onnx
+Copy-Item "$m/decoder-$part.onnx" src/assets/decoder.onnx
+Copy-Item "$m/joiner-$part.int8.onnx" src/assets/joiner.onnx
+Copy-Item "$m/tokens.txt" src/assets/
+```
+
+### 编译并校验签名
+
+```powershell
+$sdk = "$env:LOCALAPPDATA/Android/Sdk"
+$env:FREECLIP_PASS = Read-Host 'Keystore password' -MaskInput
+try {
+    ./build.ps1 -sdk $sdk -api D:/deps/api-82.jar -key D:/keys/freeclip.jks
+} finally {
+    $env:FREECLIP_PASS = $null
+}
+```
+
+输出 `outputs/FreeClip-0.11.5.apk`。仅包含 ARM64 库。未附带额外开机守护脚本。
+
+### 独立测试
+
+连接已授权 ADB 的测试手机。以下命令只运行测试类，生成独立的临时目录。
+
+```powershell
+$jar = "$sdk/platforms/android-35/android.jar"
+$t = New-Item -ItemType Directory ("testbin/" + [guid]::NewGuid()) -Force
+javac --release 8 -encoding UTF-8 -cp $jar -d $t src/Events.java src/ListenMode.java src/Links.java src/SoftCue.java src/Tap.java src/Report.java LogTest.java
+& "$sdk/build-tools/37.0.0/d8.bat" --lib $jar --min-api 31 --output "$t/test.jar" (Get-ChildItem $t -Recurse -Filter *.class).FullName
+$r = "/data/local/tmp/$($t.Name)"
+adb shell mkdir $r
+adb push "$t/test.jar" "$r/test.jar"
+adb shell "chmod 444 $r/test.jar; CLASSPATH=$r/test.jar app_process /system/bin local.freeclip.assist.LogTest $r"
+```
+
+输出 PASS 后，再用耳机检查双设备连接、入盒重连和音乐恢复。说话时请区分小爱播报音量和手机媒体音量。
